@@ -1,0 +1,52 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    
+    <!-- Outer thick glowing hexagon -->
+    <path
+        android:fillColor="#1F161518"
+        android:strokeColor="#FFA116"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M54,26 L79,41 L79,67 L54,82 L29,67 L29,41 Z" />
+
+    <!-- Inner accent hexagon -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFC067"
+        android:strokeWidth="1.0"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M54,30 L76,42 L76,66 L54,78 L32,66 L32,42 Z" />
+
+    <!-- Code Terminal Chevron '>' -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFA116"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M39,46 L47,54 L39,62" />
+
+    <!-- Terminal Cursor '_' -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFA116"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M50,62 L58,62" />
+
+    <!-- Beautiful Glowing AI Star Companion -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M67,39 Q67,50 78,50 Q67,50 67,61 Q67,50 55,50 Q67,50 67,39 Z" />
+
+    <!-- Small Secondary Spark -->
+    <path
+        android:fillColor="#FFC067"
+        android:pathData="M53,36 Q53,39 56,39 Q53,39 53,43 Q53,39 49,39 Q53,39 53,36 Z" />
+
+</vector>

@@ -1,0 +1,6 @@
+{
+  "name": "LeetCompanion",
+  "description": "A personalized LeetCode companion designed to boost consistency. Analyzes user capability, fetches real-time daily challenge problems, and triggers tailormade, psychology-driven motivational alerts via Gemini AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

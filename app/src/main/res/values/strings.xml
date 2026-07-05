@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">LeetCompanion</string>
+    <string name="about_me_title">About Me</string>
+    <string name="ai_coaching_insights">AI Coaching Insights</string>
+    <string name="portfolio_desc">Below is your dynamic problem-solving portfolio, accompanied by specialized feedback from your AI Coach.</string>
+    <string name="easy_challenges">Easy Challenges</string>
+    <string name="medium_challenges">Medium Challenges</string>
+    <string name="hard_challenges">Hard Challenges</string>
+    <string name="solved_suffix">%1$d Solved</string>
+    <string name="coach_avatar_desc">Coach Avatar</string>
+    <string name="back_button_desc">Go Back</string>
+    <string name="hero_card_intro">Welcome, %1$s! I\'m your AI coding companion. Together, we analyze your metrics, target weaknesses, and architect optimal paths.</string>
+    <string name="coaching_insights_loading">Retrieving custom coaching insights from Gemini...</string>
+    <string name="topic_analysis_header">Targeted Topic Breakdown</string>
+</resources>
