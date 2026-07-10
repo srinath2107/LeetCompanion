@@ -55,7 +55,22 @@ class LeetNotificationReceiver : BroadcastReceiver() {
                                 0.0
                             }
                             
+                            val criticalPrereqs = setOf(
+                                "graph", "graphs", "union-find", "breadth-first-search", "depth-first-search", 
+                                "shortest-path", "minimum-spanning-tree", "topological-sort", "dynamic-programming", 
+                                "tree", "binary-tree", "binary-search-tree", "trie", "segment-tree", "binary-indexed-tree",
+                                "heap-priority-queue", "backtracking", "recursion", "divide-and-conquer"
+                            )
+                            val unsolvedCriticalTags = problemTags.filter { 
+                                val normalizedSlug = it.slug.lowercase(Locale.getDefault())
+                                criticalPrereqs.contains(normalizedSlug) && repository.getProblemsSolvedForTag(it.slug) == 0
+                            }
+                            
                             val (pitchTitle, pitchMessage) = when {
+                                unsolvedCriticalTags.isNotEmpty() -> {
+                                    val names = unsolvedCriticalTags.joinToString(", ") { it.name }
+                                    Pair("Learning Opportunity", "This problem requires foundational concepts ($names) that you haven't explored yet.")
+                                }
                                 solvedCounts.size == problemTags.size && avgSolvedInTags >= 30 -> {
                                     Pair("You're Ready!", "You have solid experience with today's topics. Give it a shot!")
                                 }

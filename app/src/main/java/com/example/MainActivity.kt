@@ -749,6 +749,7 @@ fun DashboardScreen(viewModel: LeetCompanionViewModel, onShowPrivacyPolicy: () -
     val isSyncing by viewModel.isSyncingStats.collectAsState()
     val logs by viewModel.challengeLogs.collectAsState()
     val isOnline by viewModel.isOnline.collectAsState()
+    val readinessPitch by viewModel.readinessPitchState.collectAsState()
 
     val googleSignInClient = remember {
         val clientIdResId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
@@ -1094,7 +1095,7 @@ fun DashboardScreen(viewModel: LeetCompanionViewModel, onShowPrivacyPolicy: () -
                                     )
 
                                     // AI Message generated specifically via Gemini
-                                    val pitch = viewModel.getReadinessPitch(dcc.question.topicTags)
+                                    val pitch = readinessPitch ?: viewModel.getReadinessPitch(dcc.question.topicTags)
                                     val pitchColor = Color(android.graphics.Color.parseColor(pitch.colorHex))
 
                                     Row(

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.BuildConfig
+import com.example.ui.ReadinessPitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -523,32 +524,76 @@ class LeetCompanionRepository(private val context: Context) {
     // Generate study cues customized by Gemini
     suspend fun generateAiTip(username: String, difficulty: String, title: String, tier: String, tags: List<TopicTag>?): String = withContext(Dispatchers.IO) {
         val apiKey = BuildConfig.GEMINI_API_KEY
+        val problemTags = tags ?: emptyList()
+        
+        val matchedCounts = problemTags.map { getProblemsSolvedForTag(it.slug) }
+        val solvedCounts = matchedCounts.filter { it > 0 }
+        val avgSolvedInTags = if (solvedCounts.isNotEmpty()) {
+            solvedCounts.sum().toDouble() / solvedCounts.size
+        } else {
+            0.0
+        }
+
+        val criticalPrereqs = setOf(
+            "graph", "graphs", "union-find", "breadth-first-search", "depth-first-search", 
+            "shortest-path", "minimum-spanning-tree", "topological-sort", "dynamic-programming", 
+            "tree", "binary-tree", "binary-search-tree", "trie", "segment-tree", "binary-indexed-tree",
+            "heap-priority-queue", "backtracking", "recursion", "divide-and-conquer"
+        )
+        val unsolvedCriticalTags = problemTags.filter { 
+            val normalizedSlug = it.slug.lowercase(java.util.Locale.getDefault())
+            criticalPrereqs.contains(normalizedSlug) && getProblemsSolvedForTag(it.slug) == 0
+        }
+
+        val topicsTotal = problemTags.size
+        var topicsFullyMet = 0
+        var topicsPartiallyMet = 0
+        problemTags.forEach { tag ->
+            val solved = getProblemsSolvedForTag(tag.slug)
+            val recommended = getRecommendedCountForTag(tag.slug)
+            if (solved >= recommended) {
+                topicsFullyMet++
+            }
+            if (solved >= recommended / 2) {
+                topicsPartiallyMet++
+            }
+        }
+
+        val verdict = when {
+            unsolvedCriticalTags.isNotEmpty() -> "prepare"
+            topicsTotal > 0 && topicsFullyMet == topicsTotal -> "ready"
+            topicsTotal > 0 && (topicsFullyMet >= topicsTotal * 0.5 || topicsPartiallyMet == topicsTotal) -> "borderline"
+            else -> "prepare"
+        }
+
         if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext getFallbackTip(username, difficulty, title, tier, tags)
+            return@withContext getFallbackTip(username, difficulty, title, tier, problemTags, verdict, unsolvedCriticalTags)
         }
 
         val tagAnalysis = StringBuilder()
-        tags?.forEach { tag ->
+        problemTags.forEach { tag ->
             val solvedCount = getProblemsSolvedForTag(tag.slug)
-            tagAnalysis.append("- Topic '${tag.name}' (identifier slug: '${tag.slug}'): User has solved $solvedCount problems of this category on LeetCode.\n")
+            val recommendedCount = getRecommendedCountForTag(tag.slug)
+            tagAnalysis.append("- Topic '${tag.name}' (slug: '${tag.slug}'): User has solved $solvedCount problems on LeetCode. Recommended minimum target: $recommendedCount.\n")
         }
 
         val prompt = """
-            You are a Personal LeetCode AI Companion, designed to keep software engineers consistent and motivated.
-            User: $username
-            Capability Tier: $tier
-            Today's challenge difficulty: $difficulty
+            You are an elite Socratic Algorithmic Coach guiding the software engineer '$username' (Capability: $tier).
+            Today's Challenge: '$title' (Difficulty: $difficulty).
+            Topics of today's challenge and user's solved counts vs recommended targets:
+            ${if (tagAnalysis.isEmpty()) "No tags specified." else tagAnalysis.toString()}
             
-            Based on the user's solved experience and progress, here is their current conceptual standing:
-            ${if (tagAnalysis.isEmpty()) "User is currently building their foundational toolkit." else tagAnalysis.toString()}
-
-            CRITICAL CONSTRAINTS:
-            1. DO NOT mention, name, describe, or hint at any specific topics, patterns, data structures, or algorithms associated with today's problem (e.g., NEVER use words or indirect analogies related to arrays, strings, trees, graphs, dynamic programming, sliding windows, recursion, pointers, linked lists, lookups, hashes, maps, sorting, matrix, backtracking, heap, trie, binary search, stacks, queues, etc.). Doing so completely ruins the discovery process.
-            2. Instead, focus entirely on the user's CAPABILITY to conquer today's challenge. Reassure them that their problem-solving mind, consistency, and current tier ($tier) have fully equipped them with the analytical strength and mental plasticity needed for a $difficulty difficulty task.
-            3. Frame your insight around their computational mindset, their grit, and their systematic approach. Let them know they possess the cognitive keys to unlock this, even if it pushes them outside their comfort zone.
-            4. Keep the message strictly to 1 or 2 elegant, inspiring, and highly motivational sentences.
-            5. Follow the emoji prefix style (e.g., starting with a single contextual emoji, being poetic, direct, and non-generic).
-            6. DO NOT spoil the problem or discuss code/algorithms. Keep the tone elite, professional, and deeply psychological.
+            Based on our analysis, the user's readiness verdict is '$verdict'.
+            
+            CRITICAL COACHING DIRECTIONS:
+            1. Socratic Guidance Style: Do NOT give the direct solution, pseudocode, code, or spoil the exact problem. Instead, ask guiding, thought-provoking questions that steer them conceptually.
+            2. IMPLICIT ONLY RULE: Do NOT under any circumstances mention, name, describe, or reference any specific topic names, data structures, or algorithm names (e.g., NEVER use words like "graph", "tree", "dynamic programming", "dfs", "bfs", "binary tree", "backtracking", "recursion", "array", "string", "hash table", "stack", "queue", "sliding window", "two pointers", etc.) in your response. Even if the user is in 'prepare' status due to missing prerequisites, you must refer to them completely implicitly (e.g., refer to 'relational networks' or 'structural traversals' instead of graphs, 'hierarchical decisions' instead of trees, or 'overlapping subproblems' instead of dynamic programming).
+            3. Match their Readiness Verdict ($verdict) Implicitly:
+               - If verdict is 'prepare' (due to missing critical concepts or low depth): Acknowledge that they are still building their foundations for these types of multi-layered computational structures or state mappings. Do NOT name the topics. Guide them to start with a simpler warm-up, and ask a subtle Socratic question about the underlying logical mechanism (e.g., "How would you keep track of relationships between elements step-by-step?" or "How would you break a larger problem down into smaller independent decisions?").
+               - If verdict is 'borderline' (partial coverage): Encourage them to take on the stretch goal! Ask a Socratic question about bridging the gap (e.g., relating a simpler pattern they do know to this new one, or thinking about how a core concept scales).
+               - If verdict is 'ready' (fully meets targets): Congratulate them on meeting all mastery targets! Challenge them with a high-level architectural or optimization question (e.g., edge cases, space complexity, or scaling).
+            4. Address the user directly as '$username'.
+            5. Keep the advice extremely personalized, direct, and concise (exactly 1 or 2 high-impact, inspiring sentences). Do not use generic motivational platitudes. Avoid spoiling the problem or talking about code details.
         """.trimIndent()
 
         try {
@@ -562,54 +607,248 @@ class LeetCompanionRepository(private val context: Context) {
                 prefs.edit().putString("cached_ai_tip", sanitized).apply()
                 sanitized
             } else {
-                val fallback = getFallbackTip(username, difficulty, title, tier, tags)
+                val fallback = getFallbackTip(username, difficulty, title, tier, problemTags, verdict, unsolvedCriticalTags)
                 prefs.edit().putString("cached_ai_tip", fallback).apply()
                 fallback
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            val fallback = getFallbackTip(username, difficulty, title, tier, tags)
+            val fallback = getFallbackTip(username, difficulty, title, tier, problemTags, verdict, unsolvedCriticalTags)
             prefs.edit().putString("cached_ai_tip", fallback).apply()
             fallback
         }
     }
 
     private fun sanitizeTip(tip: String): String {
-        val bannedWords = listOf(
-            "array", "string", "two pointer", "two-pointer", "linked list", "hash table", "hashmap", 
-            "tree", "graph", "dynamic programming", "math", "binary search", "stack", "queue", 
-            "sorting", "matrix", "recursion", "backtracking", "greedy", "heap", "trie", "union find", 
-            "sliding window", "bit manipulation"
-        )
-        var sanitized = tip
-        bannedWords.forEach { word ->
-            val regex = "(?i)\\b${word}s?\\b".toRegex()
-            sanitized = sanitized.replace(regex) { "conceptual pattern" }
-        }
-        return sanitized
+        return tip.replace("**", "").replace("*", "")
     }
 
-    private fun getFallbackTip(username: String, difficulty: String, title: String, tier: String, tags: List<TopicTag>?): String {
-        val totalSolvedInTags = tags?.sumOf { getProblemsSolvedForTag(it.slug) } ?: 0
+    fun getRecommendedCountForTag(slug: String): Int {
+        val s = slug.lowercase(java.util.Locale.getDefault())
+        return when {
+            s.contains("dynamic-programming") -> 20
+            s.contains("graph") || s.contains("graphs") -> 18
+            s.contains("tree") || s.contains("binary-tree") -> 15
+            s.contains("union-find") || s.contains("shortest-path") || s.contains("minimum-spanning-tree") || s.contains("topological-sort") -> 12
+            s.contains("backtracking") || s.contains("heap-priority-queue") || s.contains("sliding-window") || s.contains("two-pointers") || s.contains("binary-search") -> 12
+            s.contains("segment-tree") || s.contains("binary-indexed-tree") || s.contains("trie") -> 10
+            s.contains("hash-table") || s.contains("stack") || s.contains("queue") || s.contains("recursion") || s.contains("bit-manipulation") -> 8
+            s.contains("array") || s.contains("string") || s.contains("math") || s.contains("sorting") -> 6
+            else -> 8
+        }
+    }
+
+    suspend fun generateReadinessPitch(
+        username: String,
+        difficulty: String,
+        title: String,
+        tier: String,
+        tags: List<TopicTag>?
+    ): ReadinessPitch = withContext(Dispatchers.IO) {
+        val apiKey = BuildConfig.GEMINI_API_KEY
+        val problemTags = tags ?: emptyList()
         
+        val matchedCounts = problemTags.map { getProblemsSolvedForTag(it.slug) }
+        val solvedCounts = matchedCounts.filter { it > 0 }
+        val avgSolvedInTags = if (solvedCounts.isNotEmpty()) {
+            solvedCounts.sum().toDouble() / solvedCounts.size
+        } else {
+            0.0
+        }
+
+        val criticalPrereqs = setOf(
+            "graph", "graphs", "union-find", "breadth-first-search", "depth-first-search", 
+            "shortest-path", "minimum-spanning-tree", "topological-sort", "dynamic-programming", 
+            "tree", "binary-tree", "binary-search-tree", "trie", "segment-tree", "binary-indexed-tree",
+            "heap-priority-queue", "backtracking", "recursion", "divide-and-conquer"
+        )
+        val unsolvedCriticalTags = problemTags.filter { 
+            val normalizedSlug = it.slug.lowercase(java.util.Locale.getDefault())
+            criticalPrereqs.contains(normalizedSlug) && getProblemsSolvedForTag(it.slug) == 0
+        }
+
+        val topicsTotal = problemTags.size
+        var topicsFullyMet = 0
+        var topicsPartiallyMet = 0 // at least 50% of recommended count
+        
+        problemTags.forEach { tag ->
+            val solved = getProblemsSolvedForTag(tag.slug)
+            val recommended = getRecommendedCountForTag(tag.slug)
+            if (solved >= recommended) {
+                topicsFullyMet++
+            }
+            if (solved >= recommended / 2) {
+                topicsPartiallyMet++
+            }
+        }
+
+        val defaultPitch = when {
+            unsolvedCriticalTags.isNotEmpty() -> {
+                ReadinessPitch(
+                    verdict = "prepare",
+                    title = "Learning Opportunity",
+                    message = "This problem requires foundational concepts in key prerequisite structures that you haven't explored yet.",
+                    subtext = "Check the Socratic tip below to guide your learning.",
+                    colorHex = "#3B82F6", // Blue
+                    badgeText = "Growth Entry"
+                )
+            }
+            topicsTotal > 0 && topicsFullyMet == topicsTotal -> {
+                ReadinessPitch(
+                    verdict = "ready",
+                    title = "You're Ready!",
+                    message = "You have met or exceeded the recommended practice targets ($topicsFullyMet/$topicsTotal topics fully mastered) for today's challenge. Give it a shot!",
+                    subtext = "Your skills are well-aligned for this problem.",
+                    colorHex = "#10B981", // Green
+                    badgeText = "Strong Align"
+                )
+            }
+            topicsTotal > 0 && (topicsFullyMet >= topicsTotal * 0.5 || topicsPartiallyMet == topicsTotal) -> {
+                ReadinessPitch(
+                    verdict = "borderline",
+                    title = "Challenge Accepted?",
+                    message = "This is a great stretch goal. You have partial coverage of the recommended topic thresholds—time to level up!",
+                    subtext = "You might learn something new here.",
+                    colorHex = "#F59E0B", // Amber
+                    badgeText = "Stretch Goal"
+                )
+            }
+            else -> {
+                ReadinessPitch(
+                    verdict = "prepare",
+                    title = "Learning Opportunity",
+                    message = "This problem will introduce you to new concepts or requires deeper practice on current topics. Perfect for growth!",
+                    subtext = "Check the Socratic tip below to guide your learning.",
+                    colorHex = "#3B82F6", // Blue
+                    badgeText = "Growth Entry"
+                )
+            }
+        }
+
+        if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
+            return@withContext defaultPitch
+        }
+
+        val tagAnalysis = StringBuilder()
+        problemTags.forEach { tag ->
+            val solvedCount = getProblemsSolvedForTag(tag.slug)
+            val recommendedCount = getRecommendedCountForTag(tag.slug)
+            val status = if (solvedCount >= recommendedCount) "Mastered (Met/Exceeded target)" else "Needs Practice (Needs $recommendedCount solves, has $solvedCount)"
+            tagAnalysis.append("- Topic '${tag.name}' (slug: '${tag.slug}'): User has solved $solvedCount problems. Recommended minimum to master this topic for Hard/Medium problems: $recommendedCount. Status: $status.\n")
+        }
+
+        val prompt = """
+            You are an elite competitive programming and algorithmic coach.
+            Your task is to generate a personalized readiness assessment ("Readiness Pitch") for the user '$username' for today's LeetCode problem '$title' (Difficulty: $difficulty).
+            User Capability Tier: $tier
+            
+            We recommend different practice depths (minimum solved problem counts) for topics depending on their complexity:
+            - Advanced topics (Dynamic Programming, Graphs, Trees) need 15-20 solved problems.
+            - Intermediate/Specific topics (Union-Find, Heaps, Sliding Window, Two Pointers, Binary Search, Backtracking) need 10-15 solved problems.
+            - Core foundational topics (Hash Table, Stacks, Queues, Bit Manipulation) need 8-10 solved problems.
+            - Basic topics (Arrays, Strings, Math, Sorting) need 5-8 solved problems.
+
+            Here is the user's actual solved experience vs recommended target for today's problem topics:
+            ${if (tagAnalysis.isEmpty()) "No tags specified." else tagAnalysis.toString()}
+            
+            Analyze these specific requirements and contrast them with the user's solved counts.
+            Then, determine their readiness verdict: "ready" (fully meets requirements), "borderline" (close/partial coverage, great stretch), or "prepare" (missing prerequisites or needs more depth in key topics).
+            
+            Generate a personalized, inspiring, and highly accurate readiness pitch. Explain exactly which concepts/paradigms have sufficient depth and which ones still need more solved problems according to the recommended targets.
+            
+            You MUST format your response exactly as follows:
+            VERDICT: <choose one: ready | borderline | prepare>
+            TITLE: <a short, punchy, inspiring 2-4 word title, e.g., "Ready to Conquer!", "Time to Stretch!", "Prerequisite Alert", "Growth Entry">
+            MESSAGE: <a highly personalized 1-2 sentence description explaining why they have this status. Be specific about the recommended targets and how many problems they've solved compared to the targets for the topics, BUT write about them IMPLICITLY without naming the topics directly (e.g., "You've solved X path traversal tasks but we recommend 18 to feel comfortable on Hard relational tasks"). If they are ready, congratulate them on meeting all mastery targets. Avoid generic filler.>
+            SUBTEXT: <a tiny 1-sentence action-oriented subtext, e.g., "Check the Socratic tip below", "Your skills are well-aligned for this problem.", "Let's bridge the target gap!">
+            BADGETEXT: <a very short 1-2 word badge label, e.g., "Strong Align", "Stretch Goal", "Prereq Alert", "Growth Entry">
+
+            CRITICAL RULES:
+            1. DO NOT under any circumstances mention, name, describe, or reference any specific topic names, data structures, or algorithm names (such as "graph", "tree", "dynamic programming", "dfs", "bfs", "binary tree", "backtracking", "recursion", "array", "string", "hash table", "stack", "queue", "sliding window", "two pointers", etc.) in your generated response (MESSAGE, TITLE, SUBTEXT, BADGETEXT). Everything must be completely implicit and Socratic (e.g. refer to 'relational networks' instead of graphs, 'hierarchical decisions' instead of trees, or 'overlapping subproblems' instead of dynamic programming). Doing so preserves the mystery and encourages deeper discovery.
+            2. DO NOT include any other text, markdown formatting (like bolding inside the lines), or conversational preambles. Output exactly those five lines.
+            3. Match the verdict and message logically to their solved statistics.
+            4. Keep the tone professional, elite, and coaching-oriented.
+        """.trimIndent()
+
+        try {
+            val req = GeminiRequest(
+                contents = listOf(GeminiContent(parts = listOf(GeminiPart(text = prompt))))
+            )
+            val resp = GeminiClient.apiService.generateContent(apiKey, req)
+            val text = resp.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text?.trim()
+            if (!text.isNullOrEmpty()) {
+                val lines = text.split("\n")
+                var verdictStr = ""
+                var titleStr = ""
+                var messageStr = ""
+                var subtextStr = ""
+                var badgeTextStr = ""
+                
+                lines.forEach { line ->
+                    val trimmed = line.trim()
+                    when {
+                        trimmed.startsWith("VERDICT:", ignoreCase = true) -> verdictStr = trimmed.substringAfter(":").trim().lowercase(java.util.Locale.getDefault())
+                        trimmed.startsWith("TITLE:", ignoreCase = true) -> titleStr = trimmed.substringAfter(":").trim()
+                        trimmed.startsWith("MESSAGE:", ignoreCase = true) -> messageStr = trimmed.substringAfter(":").trim()
+                        trimmed.startsWith("SUBTEXT:", ignoreCase = true) -> subtextStr = trimmed.substringAfter(":").trim()
+                        trimmed.startsWith("BADGETEXT:", ignoreCase = true) -> badgeTextStr = trimmed.substringAfter(":").trim()
+                    }
+                }
+                
+                if (verdictStr.isNotEmpty() && titleStr.isNotEmpty() && messageStr.isNotEmpty()) {
+                    val colorHex = when (verdictStr) {
+                        "ready" -> "#10B981"
+                        "borderline" -> "#F59E0B"
+                        else -> "#3B82F6"
+                    }
+                    ReadinessPitch(
+                        verdict = verdictStr,
+                        title = titleStr,
+                        message = messageStr,
+                        subtext = subtextStr.ifEmpty { "Check the Socratic tip below to guide your learning." },
+                        colorHex = colorHex,
+                        badgeText = badgeTextStr.ifEmpty { if (verdictStr == "ready") "Strong Align" else if (verdictStr == "borderline") "Stretch Goal" else "Growth Entry" }
+                    )
+                } else {
+                    defaultPitch
+                }
+            } else {
+                defaultPitch
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            defaultPitch
+        }
+    }
+
+    private fun getFallbackTip(
+        username: String,
+        difficulty: String,
+        title: String,
+        tier: String,
+        tags: List<TopicTag>?,
+        verdict: String,
+        unsolvedCriticalTags: List<TopicTag>
+    ): String {
         val greeting = if (username.isNotEmpty() && !username.startsWith("lc_user_")) {
             "👋 Hey $username, "
         } else {
             "👋 "
         }
 
-        val actionText = when (tier.uppercase(Locale.getDefault())) {
-            "ADVANCED" -> "pushing the limits of your deep algorithmic intuition today"
-            "INTERMEDIATE" -> "building solid consistency and expanding your problem-solving toolkit today"
-            else -> "taking comfortable, steady steps to build your core problem-solving foundation"
-        }
-
-        return when {
-            totalSolvedInTags > 25 -> {
-                "$greeting$actionText! You have solid computational experience, so trust your analytical mindset and conquer this $difficulty challenge with confidence."
+        return when (verdict) {
+            "prepare" -> {
+                if (unsolvedCriticalTags.isNotEmpty()) {
+                    "$greeting before diving into this $difficulty challenge, let's build your foundations in some key prerequisite structures. Try starting with an Easy or Medium warm-up problem in those categories to comfortably master the basics!"
+                } else {
+                    "$greeting today's challenge will introduce you to some new concepts. Let's start by breaking down the core terms and exploring a few foundational examples first!"
+                }
+            }
+            "borderline" -> {
+                "$greeting this is a great stretch goal for today! You have some partial experience with the required patterns. Try sketching out a small example first—can you see a pattern that connects your existing knowledge to today's challenge?"
             }
             else -> {
-                "$greeting$actionText! Approach this $difficulty challenge with a clear mind. Break down the system requirements, and let your logical instincts guide you to the solution."
+                "$greeting you've met the recommended practice targets for these concepts! Dive in with confidence, think about potential edge cases, and focus on clean, optimal implementation."
             }
         }
     }

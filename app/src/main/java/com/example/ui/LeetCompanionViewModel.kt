@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 sealed interface DccUiState {
     object Loading : DccUiState
@@ -56,6 +57,9 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
 
     private val _aiTipState = MutableStateFlow<String>("")
     val aiTipState: StateFlow<String> = _aiTipState.asStateFlow()
+
+    private val _readinessPitchState = MutableStateFlow<ReadinessPitch?>(null)
+    val readinessPitchState: StateFlow<ReadinessPitch?> = _readinessPitchState.asStateFlow()
 
     private val _isGeneratingTip = MutableStateFlow(false)
     val isGeneratingTip: StateFlow<Boolean> = _isGeneratingTip.asStateFlow()
@@ -302,10 +306,18 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
     // Obtain customized study prompt from Gemini
     private suspend fun fetchAiTip(question: DCCQuestion) {
         _isGeneratingTip.value = true
+        _readinessPitchState.value = null // Reset pitch state so we compute fresh heuristic first and load fresh Gemini assessment
         val tier = userSession.value?.capabilityTier ?: "INTERMEDIATE"
         val username = userSession.value?.username ?: ""
+        
+        // Fetch AI Tip (Socratic advice)
         val tip = repository.generateAiTip(username, question.difficulty, question.title, tier, question.topicTags)
         _aiTipState.value = tip
+        
+        // Fetch/Generate personalized Readiness Pitch from Gemini!
+        val pitch = repository.generateReadinessPitch(username, question.difficulty, question.title, tier, question.topicTags)
+        _readinessPitchState.value = pitch
+        
         _isGeneratingTip.value = false
     }
 
@@ -365,6 +377,9 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun getReadinessPitch(tags: List<TopicTag>?): ReadinessPitch {
+        // Return Gemini generated pitch if available
+        _readinessPitchState.value?.let { return it }
+
         val problemTags = tags ?: emptyList()
         if (problemTags.isEmpty()) {
             return ReadinessPitch(
@@ -387,7 +402,29 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
             0.0
         }
 
+        // Check for unsolved critical prerequisites
+        val criticalPrereqs = setOf(
+            "graph", "graphs", "union-find", "breadth-first-search", "depth-first-search", 
+            "shortest-path", "minimum-spanning-tree", "topological-sort", "dynamic-programming", 
+            "tree", "binary-tree", "binary-search-tree", "trie", "segment-tree", "binary-indexed-tree",
+            "heap-priority-queue", "backtracking", "recursion", "divide-and-conquer"
+        )
+        val unsolvedCriticalTags = problemTags.filter { 
+            val normalizedSlug = it.slug.lowercase(Locale.getDefault())
+            criticalPrereqs.contains(normalizedSlug) && repository.getProblemsSolvedForTag(it.slug) == 0
+        }
+
         return when {
+            unsolvedCriticalTags.isNotEmpty() -> {
+                ReadinessPitch(
+                    verdict = "prepare",
+                    title = "Learning Opportunity",
+                    message = "This problem requires foundational concepts in key prerequisite structures that you haven't explored yet.",
+                    subtext = "Check the Socratic tip below to guide your learning.",
+                    colorHex = "#3B82F6", // Blue
+                    badgeText = "Growth Entry"
+                )
+            }
             solvedCounts.size == problemTags.size && avgSolvedInTags >= 30 -> {
                 ReadinessPitch(
                     verdict = "ready",
