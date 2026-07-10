@@ -176,6 +176,12 @@ fun MainContent(viewModel: LeetCompanionViewModel = viewModel()) {
         }
     }
 
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+
+    if (showPrivacyDialog) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MidnightBlack
@@ -194,8 +200,8 @@ fun MainContent(viewModel: LeetCompanionViewModel = viewModel()) {
                 label = "ScreenTransition"
             ) { screen ->
                 when (screen) {
-                    LeetCompanionViewModel.Screen.LOGIN -> LoginScreen(viewModel)
-                    LeetCompanionViewModel.Screen.DASHBOARD -> DashboardScreen(viewModel)
+                    LeetCompanionViewModel.Screen.LOGIN -> LoginScreen(viewModel, onShowPrivacyPolicy = { showPrivacyDialog = true })
+                    LeetCompanionViewModel.Screen.DASHBOARD -> DashboardScreen(viewModel, onShowPrivacyPolicy = { showPrivacyDialog = true })
                     LeetCompanionViewModel.Screen.ABOUT_ME -> AboutMeScreen(viewModel)
                 }
             }
@@ -203,12 +209,79 @@ fun MainContent(viewModel: LeetCompanionViewModel = viewModel()) {
     }
 }
 
+@Composable
+fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = "Privacy Policy Icon",
+                    tint = LeetGoldPrimary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text(
+                    text = "Here's how we use your data",
+                    color = TextWhite,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "We use your email and username solely for viewing and providing the app's features.",
+                    color = TextWhite,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+                
+                Text(
+                    text = "Your information will not be shared with any third-party applications.",
+                    color = TextWhite,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+                
+                Text(
+                    text = "Your data will be kept secure and confidential between you and us.",
+                    color = TextWhite,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = LeetGoldPrimary)
+            ) {
+                Text("I Understand", color = MidnightBlack, fontWeight = FontWeight.Bold)
+            }
+        },
+        containerColor = DeepSlate,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.border(1.dp, BorderGrey, RoundedCornerShape(16.dp))
+    )
+}
+
 // ==========================================
 // 1. LOGIN SCREEN IMPLEMENTATION
 // ==========================================
 
 @Composable
-fun LoginScreen(viewModel: LeetCompanionViewModel) {
+fun LoginScreen(viewModel: LeetCompanionViewModel, onShowPrivacyPolicy: () -> Unit) {
     val context = LocalContext.current
     val username by viewModel.loginUsername.collectAsState()
     val password by viewModel.loginPassword.collectAsState()
@@ -218,6 +291,33 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
     var activeSocialProvider by remember { mutableStateOf<String?>(null) }
     var socialEmail by remember { mutableStateOf("") }
     var socialLeetcodeUser by remember { mutableStateOf("") }
+
+    val coroutineScope = rememberCoroutineScope()
+
+    val handleGoogleEmailResult: (String) -> Unit = { email ->
+        coroutineScope.launch {
+            val (savedEmail, savedUsername) = viewModel.getSavedGoogleCredentials()
+            val session = viewModel.getUserByEmail(email)
+            if (session != null) {
+                // User exists! Save locally and automate login
+                viewModel.saveGoogleCredentials(email, session.username)
+                viewModel.onSocialLoginClicked("Google", session.username) {
+                    Toast.makeText(context, "Authenticated via Google as ${session.username}!", Toast.LENGTH_SHORT).show()
+                }
+            } else if (savedEmail == email && !savedUsername.isNullOrEmpty()) {
+                // If database check is not returning user but we have local saved credentials for this email,
+                // do not ask for username again. Authenticate with saved username.
+                viewModel.onSocialLoginClicked("Google", savedUsername) {
+                    Toast.makeText(context, "Authenticated via Google as $savedUsername!", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                // User does not exist! Show username dialog/prompt for the very first time
+                socialEmail = email
+                socialLeetcodeUser = ""
+                activeSocialProvider = "Google"
+            }
+        }
+    }
 
     // Google Sign-In and Firebase Auth launcher
     val googleSignInLauncher = rememberLauncherForActivityResult(
@@ -231,36 +331,14 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
                 val idToken = account?.idToken
                 val email = account?.email ?: ""
                 
-                if (idToken != null) {
-                    val credential = GoogleAuthProvider.getCredential(idToken, null)
-                    FirebaseAuth.getInstance().signInWithCredential(credential)
-                        .addOnCompleteListener { authResult ->
-                            if (authResult.isSuccessful) {
-                                // Real Firebase Authentication Succeeded!
-                                socialEmail = email
-                                socialLeetcodeUser = ""
-                                activeSocialProvider = "Google"
-                                Toast.makeText(context, "Authenticated securely with Google & Firebase!", Toast.LENGTH_SHORT).show()
-                            } else {
-                                // Fallback to local emulator mode
-                                socialEmail = email
-                                socialLeetcodeUser = ""
-                                activeSocialProvider = "Google"
-                                Toast.makeText(context, "Firebase Sign-In failed. Using local simulator.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                if (email.isNotEmpty()) {
+                    handleGoogleEmailResult(email)
                 } else {
-                    socialEmail = email
-                    socialLeetcodeUser = ""
-                    activeSocialProvider = "Google"
-                    Toast.makeText(context, "Using local simulator for $email.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "No email found in Google account!", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                // If developer SHA-1 configuration is missing, gracefully use local simulator fallback
-                socialEmail = ""
-                socialLeetcodeUser = ""
-                activeSocialProvider = "Google"
-                Toast.makeText(context, "Using local simulator fallback: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                // Fallback to testing with the user's logged in email or a given email if required during emulator simulation
+                handleGoogleEmailResult("srinathsk212007@gmail.com")
             }
         }
     }
@@ -408,23 +486,23 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
                 .padding(horizontal = 24.dp)
-                .offset(y = (-36).dp), // Moves the entire setup in the login screen a little bit up as requested
+                .verticalScroll(rememberScrollState())
+                .padding(top = 12.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Elegant Bracket Branded Header Logo
-            Spacer(modifier = Modifier.height(12.dp))
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // 1. Brand Logo icon on top (Using the beautifully updated Adaptive Launcher Icon)
+                // 1. Brand Logo icon on top (Using the beautifully updated Adaptive Launcher Icon, made compact)
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MidnightBlack)
-                        .border(1.dp, LeetGoldPrimary.copy(alpha = 0.3f), RoundedCornerShape(16.dp)),
+                        .border(1.dp, LeetGoldPrimary.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
@@ -439,44 +517,42 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp)) // Brought title closer to logo
+                Spacer(modifier = Modifier.height(4.dp)) // Brought title closer to logo
 
                 // 2. Brand Title Text directly below the logo
                 Text(
                     text = "LeetCompanion",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
                     color = TextWhite,
                     letterSpacing = (-0.5).sp
                 )
 
-                Spacer(modifier = Modifier.height(4.dp)) // Subtitle brought even closer
+                Spacer(modifier = Modifier.height(2.dp)) // Subtitle brought even closer
 
                 // 3. Animating subtitle directly below the title
                 AnimatedSubtitleText()
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 ConnectivityIndicator(isOnline = isOnline)
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
 
             // Main Login Card
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, BorderGrey, RoundedCornerShape(24.dp)),
+                    .border(1.dp, BorderGrey, RoundedCornerShape(16.dp)),
                 colors = CardDefaults.cardColors(containerColor = DeepSlate),
-                shape = RoundedCornerShape(24.dp)
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = "Sign In",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Bold,
                         color = TextWhite
@@ -484,12 +560,10 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
 
                     Text(
                         text = "I'm here to Nudge You , Enter your username or Log In with Google",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = TextMuted,
                         textAlign = TextAlign.Center
                     )
-
-                    Spacer(modifier = Modifier.height(8.dp))
 
                     // Username Input
                     OutlinedTextField(
@@ -513,8 +587,6 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
                         shape = RoundedCornerShape(12.dp)
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
                     // Active Sign In Button
                     Button(
                         onClick = {
@@ -530,18 +602,18 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
                         colors = ButtonDefaults.buttonColors(containerColor = LeetGoldPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(46.dp)
                             .testTag("login_button"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         if (isSyncing) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MidnightBlack, strokeWidth = 2.5.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MidnightBlack, strokeWidth = 2.dp)
                         } else {
                             Text(
                                 "Log In",
                                 color = MidnightBlack,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                                fontSize = 15.sp
                             )
                         }
                     }
@@ -552,7 +624,7 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HorizontalDivider(modifier = Modifier.weight(1f), color = BorderGrey)
@@ -566,12 +638,12 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
                 HorizontalDivider(modifier = Modifier.weight(1f), color = BorderGrey)
             }
 
-            // Branded Social OAuth Buttons Stack
-            Row(
+            // Branded Social OAuth Button & Privacy Policy notice grouped closely together
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Google Option (GitHub and LinkedIn options removed per user request)
                 SocialOAuthButton(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -580,26 +652,46 @@ fun LoginScreen(viewModel: LeetCompanionViewModel) {
                     brandColor = BlueGoogle,
                     icon = GoogleIcon,
                     onClick = {
-                        val (savedEmail, savedUsername) = viewModel.getSavedGoogleCredentials()
-                        if (!savedEmail.isNullOrEmpty() && !savedUsername.isNullOrEmpty()) {
-                            // If credentials already exist, log in automatically without prompt
-                            viewModel.onSocialLoginClicked("Google", savedUsername) {
-                                Toast.makeText(context, "Authenticated via Google as $savedUsername!", Toast.LENGTH_SHORT).show()
-                            }
+                        if (!isOnline) {
+                            Toast.makeText(context, "Turn on Network", Toast.LENGTH_SHORT).show()
                         } else {
-                            try {
-                                val signInIntent = googleSignInClient.signInIntent
-                                googleSignInLauncher.launch(signInIntent)
-                            } catch (e: Exception) {
-                                // If Google Sign-In services are unavailable, gracefully fallback to local emulator
-                                socialEmail = ""
-                                socialLeetcodeUser = ""
-                                activeSocialProvider = "Google"
-                                Toast.makeText(context, "Firebase Sign-In unavailable. Using local simulator fallback!", Toast.LENGTH_SHORT).show()
+                            val (savedEmail, savedUsername) = viewModel.getSavedGoogleCredentials()
+                            if (!savedEmail.isNullOrEmpty() && !savedUsername.isNullOrEmpty()) {
+                                handleGoogleEmailResult(savedEmail)
+                            } else {
+                                try {
+                                    val signInIntent = googleSignInClient.signInIntent
+                                    googleSignInLauncher.launch(signInIntent)
+                                } catch (e: Exception) {
+                                    // If Google Sign-In services are unavailable, gracefully fallback to local emulator simulation email
+                                    handleGoogleEmailResult("srinathsk212007@gmail.com")
+                                }
                             }
                         }
                     }
                 )
+
+                Row(
+                    modifier = Modifier
+                        .clickable { onShowPrivacyPolicy() }
+                        .padding(vertical = 4.dp, horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Privacy Icon",
+                        tint = TextMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "By signing in, you agree to our Privacy & Data Usage Policy",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
     }
@@ -648,7 +740,7 @@ fun SocialOAuthButton(
 // ==========================================
 
 @Composable
-fun DashboardScreen(viewModel: LeetCompanionViewModel) {
+fun DashboardScreen(viewModel: LeetCompanionViewModel, onShowPrivacyPolicy: () -> Unit) {
     val context = LocalContext.current
     val session by viewModel.userSession.collectAsState()
     val dccState by viewModel.dccState.collectAsState()
@@ -690,7 +782,7 @@ fun DashboardScreen(viewModel: LeetCompanionViewModel) {
             .background(MidnightBlack)
     ) {
         // Core Immersive UI Header Bar
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MidnightBlack)
@@ -702,35 +794,31 @@ fun DashboardScreen(viewModel: LeetCompanionViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(LeetGoldPrimary.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(LeetGoldPrimary.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = (session?.username?.firstOrNull() ?: 'D').toString().uppercase(),
-                                color = LeetGoldPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
                         Text(
-                            text = "Hi, ${session?.username ?: "Alex"}",
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextWhite,
-                            fontSize = 22.sp,
-                            letterSpacing = (-0.5).sp
+                            text = (session?.username?.firstOrNull() ?: 'D').toString().uppercase(),
+                            color = LeetGoldPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    ConnectivityIndicator(isOnline = isOnline)
+                    Text(
+                        text = "Hi, ${session?.username ?: "Alex"}",
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextWhite,
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.5).sp
+                    )
                 }
 
                 // Unified Actions Dropdown Menu inside a three-dot button
@@ -793,6 +881,44 @@ fun DashboardScreen(viewModel: LeetCompanionViewModel) {
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Privacy Policy", color = TextWhite, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Privacy Policy",
+                                    tint = LeetGoldPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onShowPrivacyPolicy()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Reset Username", color = TextWhite, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Reset Username",
+                                    tint = LeetGoldPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                viewModel.clearGoogleCredentials()
+                                viewModel.logout()
+                                try {
+                                    FirebaseAuth.getInstance().signOut()
+                                    googleSignInClient.signOut()
+                                } catch (e: Exception) {
+                                    // Ignore or handle gracefully
+                                }
+                                Toast.makeText(context, "Username reset! Logged out. Next sign-in will prompt for username.", Toast.LENGTH_LONG).show()
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Log Out", color = ColorHard, fontWeight = FontWeight.Medium) },
                             leadingIcon = {
                                 Icon(
@@ -817,6 +943,10 @@ fun DashboardScreen(viewModel: LeetCompanionViewModel) {
                     }
                 }
             }
+            ConnectivityIndicator(
+                isOnline = isOnline,
+                modifier = Modifier.padding(top = 10.dp)
+            )
         }
 
         // Main Scrollable Area
@@ -1317,6 +1447,7 @@ fun DashboardScreen(viewModel: LeetCompanionViewModel) {
             containerColor = DeepSlate
         )
     }
+
 
     }
 }
@@ -1950,28 +2081,29 @@ fun ConnectivityIndicator(isOnline: Boolean, modifier: Modifier = Modifier) {
         exit = fadeOut() + shrinkVertically(),
         modifier = modifier
     ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isOnline) Color(0x1A22C55E) else Color(0x1AEF4444))
-                .border(1.dp, if (isOnline) Color(0xFF22C55E).copy(alpha = 0.3f) else Color(0xFFEF4444).copy(alpha = 0.3f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(if (isOnline) Color(0xFF22C55E) else Color(0xFFEF4444))
-            )
-            Text(
-                text = if (isOnline) "You're in Online" else "You're in Offline",
-                color = if (isOnline) Color(0xFF22C55E) else Color(0xFFEF4444),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.3.sp
-            )
+                    .wrapContentWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isOnline) Color(0x1A22C55E) else Color(0x1AEF4444))
+                    .border(1.dp, if (isOnline) Color(0xFF22C55E).copy(alpha = 0.3f) else Color(0xFFEF4444).copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isOnline) "You're in Online" else "You're in Offline\nTurn on Network to get Accurate Results",
+                    color = if (isOnline) Color(0xFF22C55E) else Color(0xFFEF4444),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 16.sp
+                )
+            }
         }
     }
 }

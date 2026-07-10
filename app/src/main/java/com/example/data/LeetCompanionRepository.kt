@@ -4,22 +4,193 @@ import android.content.Context
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class LeetCompanionRepository(context: Context) {
-    private val db = AppDatabase.getDatabase(context)
-    private val sessionDao = db.userSessionDao()
-    private val challengeLogDao = db.challengeLogDao()
-
+class LeetCompanionRepository(private val context: Context) {
     val prefs = context.getSharedPreferences("leet_companion_prefs", Context.MODE_PRIVATE)
 
-    val activeSessionFlow: Flow<UserSession?> = sessionDao.getActiveSessionFlow()
-    val challengeLogsFlow: Flow<List<ChallengeLog>> = challengeLogDao.getAllLogsFlow()
+    private val moshi = com.squareup.moshi.Moshi.Builder()
+        .add(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+        .build()
+    private val userSessionAdapter = moshi.adapter(UserSession::class.java)
+    private val challengeLogListAdapter = moshi.adapter<List<ChallengeLog>>(
+        com.squareup.moshi.Types.newParameterizedType(List::class.java, ChallengeLog::class.java)
+    )
+    private val appAccessLogListAdapter = moshi.adapter<List<AppAccessLog>>(
+        com.squareup.moshi.Types.newParameterizedType(List::class.java, AppAccessLog::class.java)
+    )
 
-    suspend fun getActiveSession(): UserSession? = sessionDao.getActiveSession()
+    private val _activeSessionFlow = MutableStateFlow<UserSession?>(null)
+    val activeSessionFlow: Flow<UserSession?> = _activeSessionFlow
+
+    private val _challengeLogsFlow = MutableStateFlow<List<ChallengeLog>>(emptyList())
+    val challengeLogsFlow: Flow<List<ChallengeLog>> = _challengeLogsFlow
+
+    private val _accessLogsFlow = MutableStateFlow<List<AppAccessLog>>(emptyList())
+    val accessLogsFlow: Flow<List<AppAccessLog>> = _accessLogsFlow
+
+    init {
+        // Load active session cache
+        val sessionJson = prefs.getString("active_session_json", null)
+        if (sessionJson != null) {
+            try {
+                _activeSessionFlow.value = userSessionAdapter.fromJson(sessionJson)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        // Load challenge logs cache
+        val logsJson = prefs.getString("challenge_logs_json", null)
+        if (logsJson != null) {
+            try {
+                _challengeLogsFlow.value = challengeLogListAdapter.fromJson(logsJson) ?: emptyList()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        // Load access logs cache
+        val accessJson = prefs.getString("access_logs_json", null)
+        if (accessJson != null) {
+            try {
+                _accessLogsFlow.value = appAccessLogListAdapter.fromJson(accessJson) ?: emptyList()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    suspend fun getActiveSession(): UserSession? = _activeSessionFlow.value
+
+    fun saveSessionLocally(session: UserSession) {
+        _activeSessionFlow.value = session
+        try {
+            val json = userSessionAdapter.toJson(session)
+            prefs.edit().putString("active_session_json", json).apply()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    // Log user access both locally and globally on our MySQL backend
+    suspend fun logUserAccess(username: String, loginType: String) = withContext(Dispatchers.IO) {
+        val timestamp = System.currentTimeMillis()
+        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        val dateString = sdf.format(Date(timestamp))
+
+        val localLog = AppAccessLog(
+            username = username,
+            loginType = loginType,
+            timestamp = timestamp,
+            dateString = dateString
+        )
+
+        // Cache locally
+        val currentLogs = _accessLogsFlow.value.toMutableList()
+        currentLogs.add(0, localLog)
+        _accessLogsFlow.value = currentLogs
+        try {
+            val json = appAccessLogListAdapter.toJson(currentLogs)
+            prefs.edit().putString("access_logs_json", json).apply()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
+        // Send login to MySQL backend
+        try {
+            val firebaseUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            val isGoogle = loginType.equals("Google", ignoreCase = true)
+            val email = if (isGoogle) firebaseUser?.email ?: getSavedGoogleCredentials().first else null
+            val firebaseUid = if (isGoogle) firebaseUser?.uid else null
+
+            val deviceName = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+            val appVersion = try {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
+            } catch (e: Exception) {
+                "1.0"
+            }
+
+            val request = LoginRequest(
+                username = username,
+                email = email,
+                firebaseUid = firebaseUid,
+                loginType = if (isGoogle) "GOOGLE" else "USERNAME",
+                deviceName = deviceName,
+                appVersion = appVersion
+            )
+
+            val updatedSession = BackendClient.apiService.loginUser(request)
+            saveSessionLocally(updatedSession.copy(isLoggedIn = true))
+            android.util.Log.d("BackendLog", "Successfully recorded login in MySQL backend!")
+        } catch (e: Exception) {
+            android.util.Log.e("BackendLog", "Failed to register/log login in MySQL backend", e)
+        }
+    }
+
+    suspend fun syncSessionToBackend(session: UserSession) = withContext(Dispatchers.IO) {
+        try {
+            val firebaseUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            val email = firebaseUser?.email ?: getSavedGoogleCredentials().first
+            val firebaseUid = firebaseUser?.uid
+
+            val request = UserRequest(
+                username = session.username,
+                email = email,
+                firebaseUid = firebaseUid,
+                timezone = session.timezone,
+                capabilityTier = session.capabilityTier,
+                notificationWindow = session.notificationWindow,
+                fcmToken = session.fcmToken,
+                globalRanking = session.globalRanking,
+                totalSolved = session.totalSolved,
+                isLoggedIn = session.isLoggedIn,
+                isNotificationEnabled = session.isNotificationEnabled
+            )
+
+            try {
+                // Try to update using PUT first since user profile already exists
+                BackendClient.apiService.updateUserProfile(session.username, request)
+                android.util.Log.d("BackendSync", "Successfully updated user session on MySQL backend via PUT!")
+            } catch (putEx: Exception) {
+                android.util.Log.d("BackendSync", "PUT failed: ${putEx.message}. Trying PATCH...")
+                try {
+                    BackendClient.apiService.patchUserProfile(session.username, request)
+                    android.util.Log.d("BackendSync", "Successfully updated user session on MySQL backend via PATCH!")
+                } catch (patchEx: Exception) {
+                    android.util.Log.d("BackendSync", "PATCH failed: ${patchEx.message}. Falling back to POST registerUser...")
+                    BackendClient.apiService.registerUser(request)
+                    android.util.Log.d("BackendSync", "Successfully synchronized session on MySQL backend via POST!")
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("BackendSync", "Failed to sync session to MySQL backend", e)
+        }
+    }
+
+    // Fetch the global user access logs from MySQL backend via Retrofit
+    fun fetchGlobalAccessLogs(onResult: (List<AppAccessLog>) -> Unit) {
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val logs = BackendClient.apiService.getLoginHistory()
+                onResult(logs)
+            } catch (e: Exception) {
+                android.util.Log.e("BackendLog", "Error fetching global logs from MySQL backend", e)
+                // Fallback to local access logs cache
+                onResult(_accessLogsFlow.value)
+            }
+        }
+    }
+
+    suspend fun clearAccessLogs() {
+        _accessLogsFlow.value = emptyList()
+        prefs.edit().remove("access_logs_json").apply()
+    }
 
     // Verify if LeetCode user exists
     suspend fun verifyUserExists(username: String): Boolean = withContext(Dispatchers.IO) {
@@ -41,29 +212,53 @@ class LeetCompanionRepository(context: Context) {
     // Sign in locally, then sync up data over the network
     suspend fun signIn(username: String, timezone: String, capabilityTier: String, notificationWindow: String): UserSession {
         // Clear previous sessions and tags to prevent conflicts
-        sessionDao.clearSession()
+        _activeSessionFlow.value = null
+        prefs.edit().remove("active_session_json").apply()
         clearSolvedTags()
 
-        val initialSession = UserSession(
-            username = username,
-            timezone = timezone,
-            capabilityTier = capabilityTier,
-            notificationWindow = notificationWindow,
-            fcmToken = "fcm_token_${(100000..999999).random()}",
-            isLoggedIn = true
-        )
-        sessionDao.saveSession(initialSession)
+        val firebaseUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+        val isGoogle = username.startsWith("lc_user_") || getSavedGoogleCredentials().second == username
+        val email = if (isGoogle) firebaseUser?.email ?: getSavedGoogleCredentials().first else null
+        val firebaseUid = if (isGoogle) firebaseUser?.uid else null
+
+        val userSession = try {
+            BackendClient.apiService.registerUser(
+                UserRequest(
+                    username = username,
+                    email = email,
+                    firebaseUid = firebaseUid,
+                    timezone = timezone,
+                    capabilityTier = capabilityTier,
+                    notificationWindow = notificationWindow,
+                    isLoggedIn = true
+                )
+            )
+        } catch (e: Exception) {
+            android.util.Log.e("BackendLog", "Failed to register user in MySQL backend, using local fallback", e)
+            UserSession(
+                username = username,
+                timezone = timezone,
+                capabilityTier = capabilityTier,
+                notificationWindow = notificationWindow,
+                fcmToken = "fcm_token_${(100000..999999).random()}",
+                isLoggedIn = true
+            )
+        }
+
+        val finalSession = userSession.copy(isLoggedIn = true)
+        saveSessionLocally(finalSession)
 
         // Try to fetch actual LeetCode profile analytics
         refreshUserStats(username)
 
-        return sessionDao.getActiveSession() ?: initialSession
+        return _activeSessionFlow.value ?: finalSession
     }
 
     suspend fun logout() {
-        sessionDao.clearSession()
+        _activeSessionFlow.value = null
+        prefs.edit().remove("active_session_json").apply()
         clearSolvedTags()
-        clearGoogleCredentials()
+        // Do not delete Google credentials upon logout so that they persist as requested
     }
 
     fun clearGoogleCredentials() {
@@ -74,7 +269,30 @@ class LeetCompanionRepository(context: Context) {
     }
 
     suspend fun updatePreferences(tier: String, window: String, timezone: String) {
-        sessionDao.updatePreferences(tier, window, timezone)
+        val current = _activeSessionFlow.value
+        if (current != null) {
+            val updated = current.copy(capabilityTier = tier, notificationWindow = window, timezone = timezone)
+            saveSessionLocally(updated)
+            syncSessionToBackend(updated)
+        }
+    }
+
+    suspend fun clearChallengeLogs() {
+        _challengeLogsFlow.value = emptyList()
+        prefs.edit().remove("challenge_logs_json").apply()
+    }
+
+    suspend fun insertChallengeLog(log: ChallengeLog) {
+        val current = _challengeLogsFlow.value.toMutableList()
+        current.removeAll { it.titleSlug == log.titleSlug }
+        current.add(0, log)
+        _challengeLogsFlow.value = current
+        try {
+            val json = challengeLogListAdapter.toJson(current)
+            prefs.edit().putString("challenge_logs_json", json).apply()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     fun clearSolvedTags() {
@@ -159,7 +377,12 @@ class LeetCompanionRepository(context: Context) {
                     .putInt("hard_solved", hardSolved)
                     .apply()
 
-                sessionDao.updateRankingAndSolved(ranking, totalSolved)
+                val current = _activeSessionFlow.value
+                if (current != null) {
+                    val updated = current.copy(globalRanking = ranking, totalSolved = totalSolved)
+                    saveSessionLocally(updated)
+                    syncSessionToBackend(updated)
+                }
                 Pair(ranking, totalSolved)
             } else {
                 // Return cached version or simulated statistics if username is unregistered
@@ -173,7 +396,7 @@ class LeetCompanionRepository(context: Context) {
     }
 
     private suspend fun generateSimulatedStats(): Pair<Int, Int> {
-        val existing = sessionDao.getActiveSession()
+        val existing = getActiveSession()
         if (existing != null && (existing.globalRanking > 0 || existing.totalSolved > 0)) {
             val hasCounts = prefs.contains("easy_solved")
             if (!hasCounts) {
@@ -200,7 +423,12 @@ class LeetCompanionRepository(context: Context) {
             .putInt("hard_solved", randomHard)
             .apply()
 
-        sessionDao.updateRankingAndSolved(randomRanking, randomSolved)
+        val current = _activeSessionFlow.value
+        if (current != null) {
+            val updated = current.copy(globalRanking = randomRanking, totalSolved = randomSolved)
+            saveSessionLocally(updated)
+            syncSessionToBackend(updated)
+        }
 
         // Seed some typical solved tags so we don't have empty data in simulation!
         val fundamentalTags = listOf(
@@ -408,8 +636,8 @@ class LeetCompanionRepository(context: Context) {
     }
 
     suspend fun markSolved(title: String, titleSlug: String, difficulty: String) {
-        val existing = challengeLogDao.getLogBySlug(titleSlug)
-        if (existing == null) {
+        val isSolved = isSolvedToday(titleSlug)
+        if (!isSolved) {
             val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val log = ChallengeLog(
                 titleSlug = titleSlug,
@@ -417,28 +645,51 @@ class LeetCompanionRepository(context: Context) {
                 difficulty = difficulty,
                 dateCompleted = todayStr
             )
-            challengeLogDao.insertLog(log)
+            insertChallengeLog(log)
 
             // Increment solved count locally
-            val session = sessionDao.getActiveSession()
+            val session = _activeSessionFlow.value
             if (session != null) {
-                sessionDao.updateRankingAndSolved(session.globalRanking, session.totalSolved + 1)
+                val updated = session.copy(totalSolved = session.totalSolved + 1)
+                saveSessionLocally(updated)
+                syncSessionToBackend(updated)
             }
         }
     }
 
     suspend fun isSolvedToday(titleSlug: String): Boolean {
-        return challengeLogDao.getLogBySlug(titleSlug) != null
+        return _challengeLogsFlow.value.any { it.titleSlug == titleSlug }
     }
 
     suspend fun resetStatus(titleSlug: String) {
-        val existing = challengeLogDao.getLogBySlug(titleSlug)
-        if (existing != null) {
-            challengeLogDao.deleteLogBySlug(titleSlug)
-            val session = sessionDao.getActiveSession()
-            if (session != null && session.totalSolved > 0) {
-                sessionDao.updateRankingAndSolved(session.globalRanking, session.totalSolved - 1)
+        val isSolved = isSolvedToday(titleSlug)
+        if (isSolved) {
+            val current = _challengeLogsFlow.value.toMutableList()
+            val removed = current.removeAll { it.titleSlug == titleSlug }
+            if (removed) {
+                _challengeLogsFlow.value = current
+                try {
+                    val json = challengeLogListAdapter.toJson(current)
+                    prefs.edit().putString("challenge_logs_json", json).apply()
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                val session = _activeSessionFlow.value
+                if (session != null && session.totalSolved > 0) {
+                    val updated = session.copy(totalSolved = session.totalSolved - 1)
+                    saveSessionLocally(updated)
+                    syncSessionToBackend(updated)
+                }
             }
+        }
+    }
+
+    suspend fun getUserByEmail(email: String): UserSession? {
+        return try {
+            BackendClient.apiService.getUserByEmail(email)
+        } catch (e: Exception) {
+            android.util.Log.e("BackendLog", "User not found or error fetching by email", e)
+            null
         }
     }
 

@@ -109,11 +109,16 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
 
         // Automatically route logged in user to Dashboard on launch
         viewModelScope.launch {
+            var loggedAccessOnStart = false
             userSession.collect { session ->
                 if (session != null && session.isLoggedIn) {
                     _currentScreen.value = Screen.DASHBOARD
                     // Auto-load daily challenge
                     loadDailyChallengeAndPreferences()
+                    if (!loggedAccessOnStart) {
+                        loggedAccessOnStart = true
+                        repository.logUserAccess(session.username, "Auto-Login")
+                    }
                 } else {
                     _currentScreen.value = Screen.LOGIN
                 }
@@ -151,6 +156,7 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
                     capabilityTier = "INTERMEDIATE", // Default
                     notificationWindow = "EVENING" // Default
                 )
+                repository.logUserAccess(username, "Username")
                 _isSyncingStats.value = false
                 _currentScreen.value = Screen.DASHBOARD
                 onSuccess()
@@ -173,6 +179,7 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
                 capabilityTier = "INTERMEDIATE",
                 notificationWindow = "EVENING"
             )
+            repository.logUserAccess(finalUsername, "Google")
             _isSyncingStats.value = false
             _currentScreen.value = Screen.DASHBOARD
             onSuccess()
@@ -438,6 +445,14 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
         return repository.getSavedGoogleCredentials()
     }
 
+    fun clearGoogleCredentials() {
+        repository.clearGoogleCredentials()
+    }
+
+    suspend fun getUserByEmail(email: String): UserSession? {
+        return repository.getUserByEmail(email)
+    }
+
     fun saveGoogleCredentials(email: String, username: String) {
         repository.saveGoogleCredentials(email, username)
     }
@@ -456,5 +471,54 @@ class LeetCompanionViewModel(application: Application) : AndroidViewModel(applic
 
     suspend fun getCoachFeedbackForTopic(topicName: String, solvedCount: Int, tier: String): String {
         return repository.getCoachFeedbackForTopic(topicName, solvedCount, tier)
+    }
+
+    fun clearChallengeLogs() {
+        viewModelScope.launch {
+            repository.clearChallengeLogs()
+        }
+    }
+
+    fun insertChallengeLog(title: String, titleSlug: String, difficulty: String) {
+        viewModelScope.launch {
+            val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
+            repository.insertChallengeLog(
+                ChallengeLog(
+                    titleSlug = titleSlug,
+                    title = title,
+                    difficulty = difficulty,
+                    dateCompleted = date,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    val accessLogs: StateFlow<List<AppAccessLog>> = repository.accessLogsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private val _globalAccessLogs = MutableStateFlow<List<AppAccessLog>>(emptyList())
+    val globalAccessLogs: StateFlow<List<AppAccessLog>> = _globalAccessLogs.asStateFlow()
+
+    fun fetchGlobalAccessLogs() {
+        repository.fetchGlobalAccessLogs { logs ->
+            _globalAccessLogs.value = logs
+        }
+    }
+
+    fun clearAccessLogs() {
+        viewModelScope.launch {
+            repository.clearAccessLogs()
+        }
+    }
+
+    fun logUserAccess(username: String, loginType: String) {
+        viewModelScope.launch {
+            repository.logUserAccess(username, loginType)
+        }
     }
 }
