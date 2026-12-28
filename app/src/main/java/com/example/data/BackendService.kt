@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.BuildConfig
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import okhttp3.OkHttpClient
@@ -59,11 +60,19 @@ interface BackendApiService {
 }
 
 object BackendClient {
-    // Configurable backend URL
-    private const val BASE_URL = "https://leetcode-companion-backend-gxia.onrender.com/api/"
+    // Configurable via BACKEND_BASE_URL in .env (defaults to .env.example)
+    private val baseUrl: String
+        get() {
+            val raw = BuildConfig.BACKEND_BASE_URL.trim().ifEmpty { "http://10.0.2.2:8000/api/" }
+            return if (raw.endsWith("/")) raw else "$raw/"
+        }
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BODY
+        level = if (BuildConfig.DEBUG) {
+            HttpLoggingInterceptor.Level.BODY
+        } else {
+            HttpLoggingInterceptor.Level.NONE
+        }
     }
 
     private val okHttpClient = OkHttpClient.Builder()
@@ -75,7 +84,7 @@ object BackendClient {
 
     val apiService: BackendApiService by lazy {
         Retrofit.Builder()
-            .baseUrl(BASE_URL)
+            .baseUrl(baseUrl)
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create())
             .build()

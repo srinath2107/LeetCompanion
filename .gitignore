@@ -16,3 +16,12 @@
 local.properties
 .env
 debug.keystore
+debug.keystore.base64
+*.jks
+*.keystore
+.build-outputs/
+app/google-services.json
+backend/__pycache__/
+backend/*.pyc
+backend/db.sqlite3
+

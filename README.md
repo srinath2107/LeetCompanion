@@ -1,21 +1,29 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# LeetCompanion
 
-# Run and deploy your AI Studio app
+A personalized Android LeetCode companion built with Kotlin, Jetpack Compose, Firebase Auth, a Django REST backend, and Gemini AI to track consistency and generate tailored readiness assessments and Socratic coding tips.
 
-This contains everything you need to run your app locally.
+## Setup
 
-View your app in AI Studio: https://ai.studio/apps/bc7c8d9f-1793-4497-b6ed-300034b9174f
+### 1. Environment Variables
+Copy `.env.example` to `.env` (already listed in `.gitignore`) and fill in your values:
 
-## Run Locally
+```properties
+GEMINI_API_KEY=your_gemini_api_key
+BACKEND_BASE_URL=http://10.0.2.2:8000/api/
+```
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+Choose `BACKEND_BASE_URL` based on where the app runs (must end with `/`):
+- **Android Emulator:** `http://10.0.2.2:8000/api/`
+- **Physical phone (same Wi-Fi):** Run your backend on `0.0.0.0:8000` and use `http://<YOUR_LAN_IP>:8000/api/`
+- **Cloud emulator / remote testing:** Expose your local server with a tunnel (e.g., `ngrok http 8000`) or use a deployed `https://<YOUR_HOST>/api/` URL
 
+### 2. Firebase Configuration
+`app/google-services.json` is gitignored for safety. Before building, create a Firebase project with Authentication enabled (Google Sign-In), register the Android package name from `app/build.gradle.kts`, and place the downloaded `google-services.json` inside `app/`.
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
+### 3. Backend (Optional / Separate Service)
+The `backend/` folder contains the Django REST API endpoints (`login`, `users`, `users/by-email/<email>`, `users/<username>`, `login-history`). Run your Django project locally or deploy it separately, then point `BACKEND_BASE_URL` in `.env` to it.
+
+### 4. Security Notes
+- Never commit `.env`, `local.properties`, `app/google-services.json`, or any `.jks`/`.keystore` files.
+- Release builds use `System.getenv("KEYSTORE_PATH")`, `STORE_PASSWORD`, and `KEY_PASSWORD`.
+- HTTP body logging is enabled only when `BuildConfig.DEBUG` is true.

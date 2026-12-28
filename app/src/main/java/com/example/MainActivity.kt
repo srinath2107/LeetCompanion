@@ -337,8 +337,11 @@ fun LoginScreen(viewModel: LeetCompanionViewModel, onShowPrivacyPolicy: () -> Un
                     Toast.makeText(context, "No email found in Google account!", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                // Fallback to testing with the user's logged in email or a given email if required during emulator simulation
-                handleGoogleEmailResult("srinathsk212007@gmail.com")
+                Toast.makeText(
+                    context,
+                    "Google Sign-In failed. Please try again or log in with your username.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -663,8 +666,11 @@ fun LoginScreen(viewModel: LeetCompanionViewModel, onShowPrivacyPolicy: () -> Un
                                     val signInIntent = googleSignInClient.signInIntent
                                     googleSignInLauncher.launch(signInIntent)
                                 } catch (e: Exception) {
-                                    // If Google Sign-In services are unavailable, gracefully fallback to local emulator simulation email
-                                    handleGoogleEmailResult("srinathsk212007@gmail.com")
+                                    Toast.makeText(
+                                        context,
+                                        "Google Sign-In is unavailable on this device. Please log in with your username.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
                             }
                         }
