@@ -2,6 +2,8 @@
 
 LeetCompanion is a native Android app built with Kotlin and Jetpack Compose that helps developers stay consistent with LeetCode's Daily Coding Challenge by comparing today's problem against their actual solved history and generating tailored readiness assessments and implicit Socratic hints.
 
+As no data available for each user in leetcode , this app is entirely build on the topics, solved questions, from the leetcode.
+
 ## How It Works
 
 ### 1. Sign-In & Profile Linking
