@@ -1,4 +1,4 @@
-# LeetCompanion
+# LeetCompanion(A Working MVP)
 
 LeetCompanion is a native Android app built with Kotlin and Jetpack Compose that helps developers stay consistent with LeetCode's Daily Coding Challenge by comparing today's problem against their actual solved history and generating tailored readiness assessments and implicit Socratic hints.
 
