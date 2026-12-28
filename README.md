@@ -2,7 +2,6 @@
 
 LeetCompanion is a native Android app built with Kotlin and Jetpack Compose that helps developers stay consistent with LeetCode's Daily Coding Challenge by comparing today's problem against their actual solved history and generating tailored readiness assessments and implicit Socratic hints.
 
-As no data available for each user in leetcode , this app is entirely build on the topics, solved questions, from the leetcode.
 
 ## How It Works
 
@@ -69,5 +68,7 @@ backend/                          # Django REST API (models, serializers, views,
 
 ## Configuration Summary
 - Environment variables (`GEMINI_API_KEY` and `BACKEND_BASE_URL`) are loaded through the Secrets Gradle Plugin via `.env` (gitignored), with placeholders in `.env.example`.
+As no data available for each user in leetcode , this message is entirely generated on the topics, solved questions from the leetcode.
+
 - Firebase configuration (`app/google-services.json`) is gitignored and supplied per environment.
 - HTTP body logging for the backend client is enabled only in debug builds (`BuildConfig.DEBUG`).
